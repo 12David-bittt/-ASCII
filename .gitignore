@@ -1,0 +1,8 @@
+﻿# OS
+Thumbs.db
+.DS_Store
+
+# DSH local scratch
+.scratch/
+.dsh/
+node_modules/
