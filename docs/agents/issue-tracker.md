@@ -1,58 +1,50 @@
-# Issue Tracker
+# 议题跟踪器：GitHub
 
-本文件是这个仓库的 issue 约定，供人和其他 agent 阅读。改动会影响所有协作者。
+这个仓库的议题和规格说明都存放在 GitHub 议题里。所有操作都用 `gh` CLI。
 
-## 票开在哪
+## 约定
 
-- 唯一事实来源：GitHub Issues — https://github.com/12David-bittt/-ASCII/issues
-- 不在仓库里另存一份 markdown 票单，不在对话里口头记票。
-- 工作区 D:\中西餐 的 DSH deck 后端固定为 github，仓库标识 12David-bittt/-ASCII（见 docs/agents/workspace.yaml）。
+- **创建议题**：`gh issue create --title "..." --body "..."`。多行正文用 heredoc。
+- **读取议题**：`gh issue view <number> --json number,title,body,labels,comments`。
+- **列出议题**：`gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'`，再配合合适的 `--label` 和 `--state` 过滤条件。
+- **把一张议题设为某个父议题的子议题**：用 `gh issue create --parent <parent> ...`，或者事后再用 `gh issue edit <parent> --add-sub-issue <child>`（`gh` 2.94+）。旧版 `gh`：`gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>`（传的是数据库 id，与下面 **阻塞** 一节的做法相同）。没有子议题功能时，在子议题正文最上面写 `Part of #<parent>`。
+- **阻塞**：用 GitHub 的**原生议题依赖**，这是规范做法，也是在界面上直接看得见的表示。加一条边可以用 `gh issue create --blocked-by <n>,<n> ...`，或者用 `gh issue edit <child> --add-blocked-by <blocker>`（`gh` 2.94+）。旧版 `gh`：`gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`，其中 `<blocker-db-id>` 是阻塞项的**数据库数字 id**（`gh api repos/<owner>/<repo>/issues/<n> --jq .id`，_不是_ `#number`，也不是 `node_id`）。依赖功能不可用时，回退成在子议题正文最上面写一行 `Blocked by: #<n>, #<n>`。所有阻塞项都关闭之后，这张工单才算解除阻塞。
+- **统计还没关闭的阻塞项**：`gh api repos/<owner>/<repo>/issues/<n> --jq .issue_dependencies_summary.blocked_by`（只数还没关闭的阻塞项；结果为 0 表示可以开工）。`gh issue view <n> --json blockedBy` 也会列出已经关闭的阻塞项，所以要再过滤一下：`--jq '[.blockedBy.nodes[] | select(.state == "OPEN")] | length'`。
+- **给议题写评论**：`gh issue comment <number> --body "..."`
+- **加标签 / 去标签**：`gh issue edit <number> --add-label "..."` / `--remove-label "..."`
+- **关闭**：先用 `gh issue comment <number> --body "..."` 把说明发出去，再执行 `gh issue close <number>`。对已经关闭的议题，`gh issue close --comment` 会把那条评论丢掉，但退出码仍然是 0。
 
-## 开工前先确认
+从 `git remote -v` 推断仓库；在克隆目录里运行时，`gh` 会自动完成这件事。
 
-任何开票/改票之前，先确认后端可用：
+只往用户自己的仓库里建议题。不要往 `mattpocock/skills`（这些技能来自的那个仓库）里建，除非用户就是它的所有者。在 fork 里，`gh` 可能默认指向上游父仓库，所以在一次会话里第一次执行 `gh issue create` 之前，先用 `gh repo view --json nameWithOwner` 检查目标仓库；如果它不是用户的仓库，就跟用户确认。
 
-1. 调用 deck_context，要求 preflight.ok = true、repo.refId = 12David-bittt/-ASCII；
-2. 不 ok 就先修仓库连接，不要直接写票。
+## PR 作为分诊入口
 
-## 票的种类
+**PR 作为请求入口：否。** _（如果这个仓库把外部 PR 当作功能请求，就把它设成 `yes`；`/triage` 会读这个开关。）_
 
-| kind | 用途 | 父票 |
-| --- | --- | --- |
-| map | 探索地图：还没想清楚的大方向 | 无 |
-| map-ticket | 地图下的探索工单，label 四选一 | map |
-| spec | 规格：想清楚了、准备实施的一块工作 | 无 |
-| spec-ticket | 规格下的实施票 | spec |
-| bug | 缺陷 | 可选挂 map / spec |
-| issue | 普通票，兜底 | 可选挂 map / spec |
-map-ticket 必须带一个标签：wayfinder:research / wayfinder:prototype / wayfinder:grilling / wayfinder:task。
+设成 `yes` 之后，PR 会和议题一样走同一套标签和状态，用的是一一对应的 `gh pr` 命令：
 
-## 标题写法
+- **读取 PR**：`gh pr view <number>`；然后看评论用 `gh pr view <number> --comments`（不在 TTY 里时，`--comments` 只打印评论、不打印正文）；看 diff 用 `gh pr diff <number>`。
+- **列出需要分诊的外部 PR**：`gh api --paginate 'repos/{owner}/{repo}/pulls?state=open' --jq '.[] | select(.author_association | IN("OWNER","MEMBER","COLLABORATOR") | not) | {number, title, author: .user.login, author_association, labels: [.labels[].name]}'`。
+- **评论 / 打标签 / 关闭**：`gh pr comment`、`gh pr edit --add-label`/`--remove-label`、`gh pr close`。
 
-格式：区域: 一句话结果。例如 deck: 打通票据链路。标题写要达成什么，不写要做什么动作。
+GitHub 的议题和 PR 共用一套编号，所以光写一个 `#42` 可能指其中任何一个：先用 `gh pr view 42` 解析，解析不到再回退到 `gh issue view 42`。
 
-## 状态与流转
+## 当技能说「发布到议题跟踪器」
 
-- 新建 = open；关闭 = closed。只有人能重开，agent 不重开。
-- agent 开工时用 deck_issue_report 上报一次，关闭前再报一次；deck_issue_patch 改内容不等于已上报。
-- 关 spec 必须在同一次调用里带收口核对评论，且其下实施票全部关闭。
-- 关闭必须写原因：做完了什么、怎么验证的、遗留什么风险。
+创建一个 GitHub 议题。
 
-## 开票要求
+## 当技能说「取出相关工单」
 
-一张票至少写清三件事，缺一条就不要开：
+按上面 **读取议题** 一节的做法读取它。
 
-1. 目的：为什么要做，谁受益；
-2. 验收：怎么算做完，可验证的标准（命令、现象、截图、测试名）；
-3. 边界：不做什么，已知风险。
+## 寻路操作
 
-## 提交与分支
+供 `/wayfinder` 使用。**地图**是一张单独的议题，它的**子议题**就是工单。
 
-- 提交信息引用票号：#12 修复 xxx。
-- 一个实施票对应一组提交，不要把多张票混进同一个提交。
-- 分支名：feat/12-deck-link 这种形式，票号在前。
-
-## agent 的权限边界
-
-- 可以：读票、建票、改票、加评论、关闭自己建的票。
-- 不可以：重开已关闭的票、删除票、改别人的认领、没跑验证就宣称完成。
+- **地图**：一张打了 `wayfinder:map` 标签的议题，正文里放 Notes / Decisions so far / 迷雾这些内容。创建用 `gh issue create --label wayfinder:map`。
+- **子工单**：一张作为 GitHub 子议题与地图关联的议题（见 **把一张议题设为某个父议题的子议题**）。子议题功能没启用时，把子议题加进地图正文里的任务列表，并在子议题正文最上面写 `Part of #<map>`。标签：`wayfinder:<type>`（`research`/`prototype`/`grilling`/`task`）。一旦认领，这张工单会指派给负责推进的开发者。
+- **阻塞**：见「约定」一节里的 **阻塞**。
+- **前沿查询**：列出地图下所有还没关闭的子议题（`gh issue list --state open`，范围限定在地图的子议题 / 任务列表），去掉有未关闭阻塞项的（见 **统计还没关闭的阻塞项**，或者 `Blocked by` 行里还有未关闭议题的）和已经有指派的；按地图顺序，最靠前的胜出。
+- **认领**：`gh issue edit <n> --add-assignee @me`，这是本次会话的第一次写入。
+- **解决**：先用 `gh issue comment <n> --body "<answer>"` 写下答案，再用 `gh issue close <n>` 关闭，最后把一条上下文指针（要点 + 链接）追加到地图的 Decisions so far 一节。
